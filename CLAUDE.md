@@ -83,3 +83,166 @@ Before proposing changes to skill design, workflow philosophy, or architecture, 
 - One problem per PR
 - Test on at least one harness and report results in the environment table
 - Describe the problem you solved, not just what you changed
+
+---
+
+## Codebase Overview
+
+Superpowers is a **zero-dependency, multi-harness plugin** that provides AI coding assistants with structured skills for software development workflows. It ships as a collection of skill documents, hook scripts, and harness integration manifests — no npm packages, no build step, no compiled output.
+
+**Current version:** See `package.json` (source of truth for version number).
+
+### Architecture Principles
+
+- **Zero dependencies.** No npm packages. Skills are pure Markdown + supporting files. The plugin works offline and has no supply chain surface.
+- **Skills are code, not documentation.** Skill content shapes agent behavior. Changes are tested with adversarial pressure scenarios, not just proofreading.
+- **Multi-harness.** One skill library serves Claude Code, Cursor, OpenCode, Codex, GitHub Copilot CLI, and Gemini CLI through harness-specific integration layers.
+- **General-purpose only.** Core skills benefit all users regardless of project domain. Domain-specific skills belong in standalone plugins.
+
+### Directory Structure
+
+```
+superpowers/
+  skills/                   # Core skill library (14 skills)
+  agents/                   # Reusable agent definitions
+  commands/                 # User-invocable command shortcuts
+  hooks/                    # Session lifecycle hooks and bootstrap
+  scripts/                  # Build/release utilities
+  tests/                    # Test infrastructure and eval scenarios
+  docs/                     # Design specs and platform guides
+  .claude-plugin/           # Claude Code plugin manifest
+  .cursor-plugin/           # Cursor IDE plugin manifest
+  .codex/                   # OpenAI Codex integration
+  .opencode/                # OpenCode.ai plugin (JS entry point)
+  .github/                  # PR template, issue templates, funding
+  package.json              # Version source of truth (ES module)
+  .version-bump.json        # Version sync config across manifests
+  CHANGELOG.md              # Release history
+  RELEASE-NOTES.md          # Current release notes
+  gemini-extension.json     # Gemini CLI extension manifest
+```
+
+### Skills (`skills/`)
+
+Each skill lives in its own directory with a required `SKILL.md` file and optional supporting files.
+
+**Standard skill layout:**
+```
+skills/
+  skill-name/
+    SKILL.md                # Required: YAML frontmatter + skill content
+    supporting-file.md      # Optional: heavy reference material
+    scripts/                # Optional: executable utilities
+    references/             # Optional: platform-specific docs
+```
+
+**Skill frontmatter format:**
+```yaml
+---
+name: skill-name-with-hyphens
+description: "Use when [triggering conditions]"
+---
+```
+
+The `description` field drives automatic skill invocation — it must start with "Use when..." and describe activation conditions, not the skill's contents. Max 1024 characters total for the frontmatter.
+
+**Current skills (14):**
+
+| Skill | Purpose |
+|-------|---------|
+| `using-superpowers` | Bootstrap — establishes skill discovery and mandatory invocation |
+| `brainstorming` | Socratic design refinement with visual companion |
+| `writing-plans` | Structured implementation plan authoring |
+| `executing-plans` | Sequential plan execution |
+| `subagent-driven-development` | Parallel agent dispatch for plan tasks |
+| `dispatching-parallel-agents` | Multi-agent coordination patterns |
+| `test-driven-development` | RED-GREEN-REFACTOR cycle enforcement |
+| `systematic-debugging` | 4-phase root cause investigation |
+| `verification-before-completion` | Pre-completion validation checklist |
+| `requesting-code-review` | Initiating post-completion code reviews |
+| `receiving-code-review` | Handling review feedback |
+| `using-git-worktrees` | Isolated branch workflows |
+| `finishing-a-development-branch` | Branch merge and cleanup |
+| `writing-skills` | Skill authoring with TDD methodology |
+
+**Workflow sequence:** brainstorm -> write-plans -> subagent-driven-development/executing-plans -> requesting-code-review -> finishing-a-development-branch
+
+### Agents (`agents/`)
+
+Reusable multi-turn agent definitions:
+- `code-reviewer.md` — Senior code reviewer agent dispatched during post-completion reviews.
+
+### Commands (`commands/`)
+
+User-invocable shortcuts that trigger skills:
+- `brainstorm.md` — Triggers the brainstorming skill
+- `write-plan.md` — Triggers the planning skill
+- `execute-plan.md` — Triggers the execution skill
+
+### Hooks (`hooks/`)
+
+Session lifecycle scripts that bootstrap the plugin:
+- `hooks.json` — Claude Code SessionStart hook config
+- `hooks-cursor.json` — Cursor-specific hook config
+- `session-start` — Bash script that reads `using-superpowers/SKILL.md`, escapes it for JSON, and injects it into the session context. Detects platform (Claude Code, Cursor, Copilot CLI, OpenCode) and emits the correct output format.
+- `run-hook.cmd` — Windows hook runner
+
+### Harness Integrations
+
+Superpowers supports multiple AI coding environments ("harnesses"):
+
+| Harness | Integration Directory | Mechanism |
+|---------|-----------------------|-----------|
+| Claude Code | `.claude-plugin/` | Native plugin marketplace; SessionStart hook injects bootstrap |
+| Cursor | `.cursor-plugin/` | Agent chat integration; Cursor-specific hooks |
+| OpenCode | `.opencode/` | JS plugin entry point (`superpowers.js`); auto-injects skills path |
+| Codex | `.codex/` | Symlink-based skill discovery |
+| Copilot CLI | (via hooks) | SessionStart hook; tool name translation in `references/` |
+| Gemini CLI | `gemini-extension.json` | Extension manifest; `activate_skill` tool |
+
+**Bootstrap flow:**
+```
+SessionStart hook -> Reads using-superpowers/SKILL.md -> Injects into session
+                                    |
+                    Skills auto-discovered from platform-specific paths
+                                    |
+                    Skill tool invoked when description matches task
+```
+
+### Tests (`tests/`)
+
+Test infrastructure organized by target:
+
+| Directory | Tests |
+|-----------|-------|
+| `claude-code/` | CLI-based skill verification (main test suite) |
+| `brainstorm-server/` | Unit tests for the visual brainstorming server |
+| `skill-triggering/` | Verifies skill activation conditions |
+| `subagent-driven-dev/` | Integration tests with real projects (go-fractals, svelte-todo) |
+| `opencode/` | OpenCode platform-specific tests |
+| `explicit-skill-requests/` | Tests for explicit skill invocation |
+
+**Key test utilities (in `claude-code/`):**
+- `run-skill-tests.sh` — Main test orchestrator
+- `test-helpers.sh` — Reusable functions: `run_claude`, `assert_contains`, `assert_not_contains`, `assert_count`, `assert_order`, `create_test_project`
+
+**Test categories:**
+- **Fast tests** (~2 min) — Verify skill loading and key requirements
+- **Integration tests** (~10-30 min) — Full workflow execution with real code generation
+
+### Version Management
+
+Version is maintained in `package.json` and synced across manifests via `scripts/bump-version.sh` using the config in `.version-bump.json`. The version propagates to:
+- `package.json` (source of truth)
+- `.claude-plugin/plugin.json`
+- `.claude-plugin/marketplace.json`
+- `.cursor-plugin/plugin.json`
+- `gemini-extension.json`
+
+### Key Terminology
+
+- **Harness** — An AI coding environment (Claude Code, Cursor, Codex, etc.)
+- **Skill** — A reusable behavior-shaping document loaded via the Skill tool
+- **Human partner** — Deliberate terminology for the user; not interchangeable with "the user" in skill content
+- **CSO (Claude Search Optimization)** — Crafting skill descriptions so agents discover and invoke them reliably
+- **Pressure testing** — Adversarial evaluation of skills across multiple sessions to find failure modes
